@@ -64,6 +64,7 @@ def render_tcl(
     keywords: str,
     rtl_files: list[str],
     constraint_file: str,
+    constraint_stage: str | None = None,
     doc_files: list[str],
     encrypt_rtl: bool,
 ) -> str:
@@ -105,6 +106,18 @@ def render_tcl(
     lines.extend(
         [
             f"ipk_add_file -type tcl_constraint -file [file join $ipk_stage_dir {constraint_file}]",
+        ]
+    )
+    if constraint_stage:
+        # e.g. "lse:presyn|premap,synplify:presyn|premap": premap runs the file again
+        # on the mapped netlist (placement, ldc_* commands); default is presyn only.
+        lines.append(
+            "ipk_set_file_property -type tcl_constraint "
+            f"-file [file join $ipk_stage_dir {constraint_file}] "
+            f"-prop_name stage -prop_value {tcl_escape(constraint_stage)}"
+        )
+    lines.extend(
+        [
             "ipk_add_file -type eula -file [file join $ipk_stage_dir tinyVision.ai_Inc_EULA.txt]",
         ]
     )
@@ -132,6 +145,8 @@ def main() -> int:
     parser.add_argument("--category", default="USB")
     parser.add_argument("--keywords", default=None)
     parser.add_argument("--constraint-file", default=None, help="SDC filename inside work/")
+    parser.add_argument("--constraint-stage", default=None,
+                        help="stage property of the constraint file (default: ippackc's, presyn only)")
     parser.add_argument(
         "--extra-rtl",
         action="append",
@@ -171,6 +186,7 @@ def main() -> int:
         keywords=keywords,
         rtl_files=rtl_files,
         constraint_file=constraint_file,
+        constraint_stage=args.constraint_stage,
         doc_files=[
             "introduction.html",
             *args.extra_doc,
