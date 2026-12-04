@@ -17,7 +17,8 @@ class LatticeTristateBuffer() extends TristateBuffer {
   // Connection to pad
   bb.B <> io.phy
 
-  // Tri-state control
+  // Tri-state control, straight from the enable (T=1 is Hi-Z). The caller
+  // delays the enable to match its data path (IODDRS: the ODDR latency).
   bb.T := ~io.output_enable
 
   // Data from pad
