@@ -293,8 +293,10 @@ def extract_through_net_patterns(sdc: Path) -> list[str]:
 
 def extract_to_pin_patterns(sdc: Path) -> list[str]:
     pats: list[str] = []
+    # A crossing endpoint is covered when cut (set_false_path) or bounded
+    # (set_max_delay -datapath_only, Constraints.cdcMaxDelayNs).
     to_re = re.compile(
-        r"set_false_path\s+(?:-hold\s+)?-to\s+"
+        r"(?:set_false_path\s+(?:-hold\s+)?|set_max_delay\s+-datapath_only\s+(?:-from\s+\[get_clocks\s+\*\]\s+)?)-to\s+"
         r"\[(?:get_pins|get_cells)(?:\s+-hierarchical)?\s+\{([^}]+)\}\]"
     )
     for line in sdc.read_text().splitlines():
@@ -446,8 +448,11 @@ def check_cdc_false_paths(
     to_pins = extract_to_pin_patterns(sdc)
     errors: list[str] = []
     cdc = collect_instances(top, modules, CDC_WALK_PREFIXES)
+    # Bounded mode: no -through cut (the logic after a synchroniser stays timed); every
+    # synchroniser's first flops are bounded instead (checked in check_cdc_leaf_cell_globs).
+    bounded = any("buffers_0" in p for p in to_pins) and not patterns
     for path, mod in cdc:
-        if not through_covers(path, patterns):
+        if not bounded and not through_covers(path, patterns):
             errors.append(f"missing false path for {mod} {path}")
     for path, mod in collect_instances(top, modules, FIFO_CC_PREFIXES):
         if through_covers(path, patterns):

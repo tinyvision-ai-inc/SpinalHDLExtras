@@ -30,6 +30,13 @@ class Constraints {
   val min_delay = new ArrayBuffer[(Seq[Data], TimeNumber)]()
 
   var false_path_all_clocks = false
+  /** Bound clock-domain crossings with set_max_delay -datapath_only (ns) instead of cutting them
+    * with set_false_path. The false paths also run -through every synchroniser net, which leaves
+    * the destination-clock logic after a synchroniser (a FIFO's full/empty from its Gray pointer)
+    * untimed, and a false path overrides any max delay set elsewhere. Unbounded, a long route on a
+    * full chip skews a Gray pointer's bits or lets FIFO data arrive after its pointer. Use a value
+    * under the shortest period of the clocks that cross. Default: environment CDC_MAX_DELAY_NS. */
+  var cdcMaxDelayNs: Option[Double] = sys.env.get("CDC_MAX_DELAY_NS").map(_.toDouble)
   val verbatim_constraints = new ArrayBuffer[() => String]()
 
   def SetFalsePathAllClocks(): Unit = {
@@ -289,34 +296,34 @@ class Constraints {
       case _ =>
     }
 
-    for (g <- usedCdcGlobs) {
-      file.println(s"set_false_path -through [get_nets -hierarchical {$g}]")
+    // With cdcMaxDelayNs the crossing endpoints below are bounded instead of cut, and no
+    // -through net false path is emitted, so the logic after each synchroniser stays timed.
+    def cdcTo(g: String): Unit = cdcMaxDelayNs match {
+      case Some(ns) => file.println(f"set_max_delay -datapath_only -from [get_clocks *] -to [get_cells -hierarchical {$g}] $ns%.3f")
+      case None => file.println(s"set_false_path -to [get_cells -hierarchical {$g}]")
+    }
+    if (cdcMaxDelayNs.isEmpty) {
+      for (g <- usedCdcGlobs) {
+        file.println(s"set_false_path -through [get_nets -hierarchical {$g}]")
+      }
     }
     // BufferCC dest flops (buffers_0 + buffers_1). Synplify escapes '.' in
     // get_pins (…\.ff_inst…); get_cells is what expands in TWR.
     if (usedCdcGlobs.contains("*cdc_BufferCC*")) {
-      for (g <- Constraints.bufferCcDestFlopCellGlobs) {
-        file.println(s"set_false_path -to [get_cells -hierarchical {$g}]")
-      }
+      Constraints.bufferCcDestFlopCellGlobs.foreach(cdcTo)
     }
     // StreamCCByToggle pop-side payload regs (push clk → pop m2sPipe).
     if (hasStreamCcPop) {
-      for (g <- Constraints.streamCcPopDataCellGlobs) {
-        file.println(s"set_false_path -to [get_cells -hierarchical {$g}]")
-      }
+      Constraints.streamCcPopDataCellGlobs.foreach(cdcTo)
     }
     // FlowCC* output m2sPipe payload (inputArea.data → flow_m2sPipe).
     if (hasFlowCcPop) {
-      for (g <- Constraints.flowCcPopDataCellGlobs) {
-        file.println(s"set_false_path -to [get_cells -hierarchical {$g}]")
-      }
+      Constraints.flowCcPopDataCellGlobs.foreach(cdcTo)
     }
     // Async FIFO inferred-RAM (push addr → pop ram_spinal_port1).
     // */ram_spinal_port1* excludes same-clock logic_ram_spinal_port1.
     if (hasFifoCcRam) {
-      for (g <- Constraints.fifoRamCellGlobs) {
-        file.println(s"set_false_path -to [get_cells -hierarchical {$g}]")
-      }
+      Constraints.fifoRamCellGlobs.foreach(cdcTo)
     }
 
     // USB23 HIP: AXI/LMMI inputs sampled inside (hold). INTERRUPT false-path
