@@ -640,8 +640,11 @@ class PLL(val cfg: PLLConfig) extends BlackBox with spinalextras.lib.clocking.PL
 
   lazy val ClockDomains = io.CLKS.map(cfg_clk => {
     val (cfg, clk) = cfg_clk
-    val clkArea = new ClockingArea(new ClockDomain(clk)) {
-      val reset = BufferCC(!io.LOCK)
+    // Start in reset: the synchroniser's registers are set at configuration, so the domain stays
+    // in reset until the PLL has locked and its clock has run a few cycles. Cleared, they let the
+    // domain run out of reset on the clock while the PLL settles, which can leave it in a bad state.
+    val clkArea = new ClockingArea(new ClockDomain(clk, config = ClockDomainConfig(resetKind = BOOT))) {
+      val reset = BufferCC(!io.LOCK, init = True, bufferDepth = Some(3))
     }
 
     val scale = HertzNumber(cfg.ACTUAL_FREQ) / ref_clk
