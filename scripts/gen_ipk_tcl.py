@@ -55,6 +55,15 @@ def port_line(name: str, direction: str, width: tuple[int, int] | None) -> str:
     return f"ipk_add_port -name {name} -dir {ippack_dir} -range ({high},{low})"
 
 
+# Devices an IP supports unless --device says otherwise: FAMILY or FAMILY:DEVICE.
+DEFAULT_DEVICES = ("LIFCL:LIFCL-33U",)
+
+
+def device_line(spec: str) -> str:
+    family, _, device = spec.partition(":")
+    return f"ipk_add_device -family {family}" + (f" -device {device}" if device else "")
+
+
 def render_tcl(
     ports: list[tuple[str, str, tuple[int, int] | None]],
     *,
@@ -67,6 +76,7 @@ def render_tcl(
     constraint_stage: str | None = None,
     doc_files: list[str],
     encrypt_rtl: bool,
+    devices: tuple[str, ...] | list[str] = DEFAULT_DEVICES,
 ) -> str:
     # run.tcl is executed with cwd=work/. Staged inputs live in ./stage; the
     # ippackc project is a fresh empty ./ipk_proj. Opening the stage directory
@@ -88,7 +98,7 @@ def render_tcl(
         "ipk_set_ip_info -type instantiate_once -value true",
         f"ipk_set_ip_info -type display_name -value {tcl_escape(display_name)}",
         "ipk_remove_device -family *",
-        "ipk_add_device -family LIFCL -device LIFCL-33U",
+        *(device_line(d) for d in devices),
     ]
 
     for name, direction, width in ports:
@@ -144,6 +154,9 @@ def main() -> int:
     parser.add_argument("--display-name", default=None)
     parser.add_argument("--category", default="USB")
     parser.add_argument("--keywords", default=None)
+    parser.add_argument("--device", action="append", default=[], metavar="FAMILY[:DEVICE]",
+                        help="supported family, or one device of it; repeat for more "
+                             f"(default {' '.join(DEFAULT_DEVICES)})")
     parser.add_argument("--constraint-file", default=None, help="SDC filename inside work/")
     parser.add_argument("--constraint-stage", default=None,
                         help="stage property of the constraint file (default: ippackc's, presyn only)")
@@ -192,6 +205,7 @@ def main() -> int:
             *args.extra_doc,
         ],
         encrypt_rtl=args.encrypt_rtl,
+        devices=args.device or DEFAULT_DEVICES,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(tcl)
