@@ -661,7 +661,7 @@ class PLL(val cfg: PLLConfig) extends BlackBox with spinalextras.lib.clocking.PL
   addPrePopTask( () => {
     val refFreq = ClockDomain.current.frequency.getValue
     io.CLKS.foreach { case (cfg, clk) =>
-      Constraints.create_generated_clock(clk, io.REFCK, cfg.ACTUAL_FREQ Hz, refFreq)
+      Constraints.create_generated_clock(clk, io.REFCK, cfg.ACTUAL_FREQ Hz, refFreq, cfg.ACTUAL_PHASE)
     }
   })
   override def inputSpecification: ClockSpecification = ???
@@ -1026,7 +1026,7 @@ object PLLConfig {
       REF_INTEGER_MODE  = true, // Ref manual has a discrepancy so lets always set this value just in case
       REF_MMD_DIG       = clki_div, // Divider for the input clock, ie 'M'
 
-      SEL_FBK           = if(has_frac_n) "DIVA" else s"DIV${('A' + ref_clk.min(0)).toChar}",
+      SEL_FBK           = if(has_frac_n) "DIVA" else s"DIV${('A' + ref_clk.max(0)).toChar}",
       CLKMUX_FB         = s"CMUX_CLKO${idx_to_name(ref_clk.max(0))}",
       DIV_DEL           = if(has_frac_n) "0b0010011" else "0b0000001",
       FBK_INTEGER_MODE  = !has_frac_n,
@@ -1303,8 +1303,7 @@ object PLLConfig {
     // And it seems like the ref clock is internally driven
 
     var solution = solve_non_fractional(inputClock, actualOutputClocks:_*)
-    solution = None
-    if(solution.isEmpty) {
+    if (solution.isEmpty) {
       solution = solve_fractional(inputClock, actualOutputClocks: _*)
     }
     if(solution.isEmpty) {

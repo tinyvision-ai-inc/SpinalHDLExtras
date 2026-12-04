@@ -390,6 +390,11 @@ case class IODDRS[T <: BitVector](payloadType : HardType[T],
   tristates.io.phy <> io.PHY
   tristates.io.input <> data_out.io.OUT.payload
   tristates.io.output <> data_in.io.IN.payload
+  // BB.T is driven straight from this enable (no pad flop), while the data
+  // goes through the ODDR. Use the ODDRMeta-delayed valid so the pad drives
+  // exactly while the ODDR presents data. The raw valid releases the pad
+  // three clocks early and cuts off every beat after the first word
+  // (APS256 bring-up, 0xF0DC9612). v0.1 used the same 3-clock OE delay.
   tristates.io.output_enable <> data_out.io.OUT.valid
   tristates.io.output_enable_suppress <> io.ioddr.OUTPUT_SUPPRESS
 

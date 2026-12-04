@@ -22,6 +22,8 @@ import scala.collection.mutable.ArrayBuffer
 class Constraints {
   val clocks = new mutable.ArrayBuffer[(Data, HertzNumber)]()
   val generated_clocks = new mutable.ArrayBuffer[(Data, Data, Long, Long)]()
+  // Generated clocks with a phase offset, in degrees: dest -> (phase, source Hz, dest Hz).
+  val generated_clock_phases = new mutable.HashMap[Data, (Double, Long, Long)]()
   val max_skews = new mutable.ArrayBuffer[(Seq[Data], TimeNumber)]()
   val clock_groups = new mutable.ArrayBuffer[(Seq[Data], Boolean)]()
   val constraints = new mutable.ArrayBuffer[(Seq[Data], Map[String, String])]()
@@ -86,6 +88,18 @@ class Constraints {
         clockTarget(dest, toplevel)
       }
     }
+  }
+
+  /** -edges / -edge_shift for a clock of destHz delayed by phaseDeg from a
+   *  source of sourceHz: source edges 1, 2, 3 (rise, fall, rise) move to the
+   *  delayed destination's rise, fall and next rise. */
+  private def phaseShiftedEdges(phaseDeg: Double, sourceHz: Long, destHz: Long): String = {
+    val nsPerS = 1e9
+    val sourceNs = nsPerS / sourceHz
+    val destNs = nsPerS / destHz
+    val delayNs = destNs * phaseDeg / 360
+    val shifts = Seq(delayNs, delayNs + (destNs - sourceNs) / 2, delayNs + destNs - sourceNs)
+    s"-edges {1 2 3} -edge_shift {${shifts.map(v => f"$v%.6f").mkString(" ")}}"
   }
 
   private def generatedClockSource(dest: Data, source: Data, toplevel: Component): String = {
@@ -202,7 +216,11 @@ class Constraints {
           "spiflash_clk"
         else
           clockNameFor(dest, report.toplevel)
-      file.println(s"create_generated_clock -name {${cname}} -source ${generatedClockSource(dest, source, report.toplevel)} -multiply_by ${mul} -divide_by ${div} ${generatedClockDest(dest, report.toplevel)}")
+      val ratio = generated_clock_phases.get(dest) match {
+        case Some((phase, sourceHz, destHz)) => phaseShiftedEdges(phase, sourceHz, destHz)
+        case None => s"-multiply_by ${mul} -divide_by ${div}"
+      }
+      file.println(s"create_generated_clock -name {${cname}} -source ${generatedClockSource(dest, source, report.toplevel)} ${ratio} ${generatedClockDest(dest, report.toplevel)}")
     }
 
     if (emitPadConstraints) {
@@ -647,12 +665,16 @@ object Constraints {
     constraints.clocks.append((d, f))
   }
 
-  def create_generated_clock(dest: Data, source: Data, destFreq: HertzNumber, sourceFreq: HertzNumber): Unit = {
+  def create_generated_clock(dest: Data, source: Data, destFreq: HertzNumber, sourceFreq: HertzNumber,
+                             phaseDeg: Double = 0): Unit = {
     check()
     val fromHz = math.round(sourceFreq.toDouble)
     val toHz = math.round(destFreq.toDouble)
     val g = BigInt(fromHz).gcd(BigInt(toHz)).toLong
     constraints.generated_clocks.append((dest, source, toHz / g, fromHz / g))
+    if (phaseDeg != 0) {
+      constraints.generated_clock_phases(dest) = (phaseDeg, fromHz, toHz)
+    }
   }
   def set_max_skew(max_skew: TimeNumber, d: Data*) = {
     check()
