@@ -84,6 +84,8 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
                                withUart: Boolean = true,
                                withI2C: Boolean = true,
                                withXip: Boolean = true,
+                               @JsonPropertyDescription("Command and response FIFO depth of the SPI flash master (XIP and register access). The flash driver checks for room before each command, so any depth works; smaller saves LUT RAM. Default 32.")
+                               xipFifoDepth: Int = 32,
                                @JsonPropertyDescription("Collect interconnect faults into a FlowLogger RAM at 0xe0008000 and IRQ the hart. Miss/timeout still complete the bus when this is false.")
                                withBusErrorLogger: Boolean = true,
                                @JsonPropertyDescription("Event FIFO depth for the bus-error FlowLogger. Ignored when withBusErrorLogger is false. Default 32.")
@@ -102,7 +104,7 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
    * used by the hardware generator.
    */
   def toSpinexConfig(spiFlashCD : ClockDomain = null): SpinexConfig = {
-    val xipCfg = if(withXip) Some(XipFlashPlugin.defaultConfig) else None
+    val xipCfg = if(withXip) Some(XipFlashPlugin.defaultConfig.copy(cmdFifoDepth = xipFifoDepth, rspFifoDepth = xipFifoDepth)) else None
 
     val flash_cd = spiflashClock.map(cd => {
       if(spiFlashCD != null)
