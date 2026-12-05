@@ -115,6 +115,8 @@ case class byte2pixel(cfg : MIPIConfig,
   val fifoType = TupleBundle2(Bits(2 bits), Bits(fifoWidth bits))
   val fifo = new StreamFifoCC(fifoType, fifo_min_depth,
     pushClock = byte_cd, popClock = pixel_cd)
+  // Reads synchronously, so block RAM: as 16x4 LUT RAM it took about 70 LUTs.
+  fifo.ram.addAttribute("syn_ramstyle", "block_ram,no_rw_check")
 
   val conversion_clock = if(byte_clock_fifo) byte_cd else pixel_cd
   val conversion_area = new ClockingArea(conversion_clock) {
