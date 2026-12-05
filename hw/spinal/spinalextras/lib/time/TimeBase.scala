@@ -15,10 +15,14 @@ case class TimeBaseSpecification(
   @JsonPropertyDescription("Register window of the time base.")
   address: Long = TimeBase.defaultAddress,
   @JsonPropertyDescription("A pulse-per-second output (top level port time_pps): toggles on each whole second, low while the clock is not locked.")
-  pps: Boolean = false
+  pps: Boolean = false,
+  @JsonPropertyDescription("Packet time stamps for PTP: the clock latched when a CPU frame leaves for the network and when the USB controller reports a received one.")
+  ptp: Boolean = false
 ) {
   require(Seq("none", "micros").contains(kind), s"timeBase.kind $kind: none or micros")
   def enabled: Boolean = kind != "none"
+  /** Time stamp channels: with ptp, 0 transmit and 1 receive. */
+  def stamps: Int = if (ptp) 2 else 0
 }
 
 /** The time base's controls, from its registers (see [[TimeBase.attach]]). */
@@ -85,7 +89,8 @@ object TimeBase {
   *  +0x0c time_step_hi
   *  +0x14 time_status: [7:0] the clock's quality (reset 0x9f, not locked)
   *  +0x18 time_90k: the 90 kHz clock (latched), with with90k
-  *  +0x1c time_info: [7:0] kind (1 micros), [8] with90k, [9] withPps, [31:16] system clock in MHz
+  *  +0x1c time_info: [7:0] kind (1 micros), [8] with90k, [9] withPps, [12:10] time stamp
+  *        channels, [31:16] system clock in MHz
   *
   * With `withPps`, a pulse-per-second output `pps`: it toggles when the clock reaches the time
   * firmware armed (a whole second), and is low while the status says not locked ([7]):
@@ -93,8 +98,15 @@ object TimeBase {
   *  +0x20 time_pps: [0] armed, [1] the output (before the lock gate)
   * Firmware re-arms it for the next second after each toggle and after setting the clock. A
   * compare on the low word, as a difference, so a step past the armed time still toggles.
+  *
+  * With `stamps` > 0, time stamp channels (packet time stamps for PTP): each event pulse on
+  * `stamp(i)` latches the clock's low word and the event's tag, and counts the event.
+  *  +0x28 + 8 i time_stamp{i}: microseconds, low word, at the last event (the high word is the
+  *        current one, or one less if the low word has since wrapped)
+  *  +0x2c + 8 i time_stamp{i}_info: [7:0] the event's tag, [15:8] events so far (wraps)
+  * Firmware reads info, the time, then info again: the same count means the pair belongs together.
   */
-class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false) extends Component {
+class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: Int = 0) extends Component {
   import TimeBase._
   val io = new Bundle {
     val ctrl = in(TimeCtrl())
@@ -105,6 +117,8 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false) extends 
     val ppsArmed = withPps generate out(Bool())
     val ppsLevel = withPps generate out(Bool())
     val pps = withPps generate out(Bool())
+    /** Events to stamp: a one-cycle valid, with a tag (e.g. the endpoint) that is kept with it. */
+    val stamp = Vec(slave(Flow(Bits(8 bits))), stamps)
   }
   val N = (sysHz / 1000000).toInt
   require(sysHz % 1000000 == 0, "the time base divides its clock to 1 MHz")
@@ -160,6 +174,16 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false) extends 
     io.pps := RegNext(level && !io.status(7)) init (False)
   }
 
+  // A load, no arithmetic: the low word as it is on the event's cycle.
+  val stampRegs = io.stamp.map { e =>
+    new Area {
+      val at = RegNextWhen(us(31 downto 0), e.valid) init (0)
+      val tag = RegNextWhen(e.payload, e.valid) init (0)
+      val count = Reg(UInt(8 bits)) init (0)
+      when(e.valid) { count := count + 1 }
+    }
+  }
+
   io.now.us := us
   if (with90k) io.now.t90 := t90.count
   io.now.status := io.status
@@ -188,7 +212,8 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false) extends 
     info.field(UInt(8 bits), AccessType.RO, 1, doc = "kind: 1 micros")(SymbolName("kind")) := 1
     info.field(Bool(), AccessType.RO, 0, doc = "with the 90 kHz clock")(SymbolName("with90k")) := Bool(with90k)
     info.field(Bool(), AccessType.RO, 0, doc = "with the pulse-per-second output")(SymbolName("withPps")) := Bool(withPps)
-    info.reserved(6 bits)
+    info.field(UInt(3 bits), AccessType.RO, 0, doc = "time stamp channels")(SymbolName("stamps")) := stamps
+    info.reserved(3 bits)
     info.field(UInt(16 bits), AccessType.RO, 0, doc = "system clock in MHz")(SymbolName("mhz")) := N
     if (withPps) {
       val atReg = reg(0x10, "time_pps_at")
@@ -198,6 +223,13 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false) extends 
       val st = reg(0x20, "time_pps")
       st.field(Bool(), AccessType.RO, 0, doc = "armed")(SymbolName("armed")) := io.ppsArmed
       st.field(Bool(), AccessType.RO, 0, doc = "the output, before the lock gate")(SymbolName("level")) := io.ppsLevel
+    }
+    for ((r, i) <- stampRegs.zipWithIndex) {
+      reg(0x28 + 8 * i, s"time_stamp$i").field(UInt(32 bits), AccessType.RO, 0,
+        doc = "microseconds, low word, at the last event")(SymbolName("at")) := r.at
+      val inf = reg(0x2c + 8 * i, s"time_stamp${i}_info")
+      inf.field(Bits(8 bits), AccessType.RO, 0, doc = "the event's tag")(SymbolName("tag")) := r.tag
+      inf.field(UInt(8 bits), AccessType.RO, 0, doc = "events so far (wraps)")(SymbolName("count")) := r.count
     }
   }
 }
