@@ -170,7 +170,13 @@ object SpinexConfig{
                 twoCycleCache = true
               )),
               dcacheConfig : Option[DataCacheConfig] = None,
-              hardwareBreakpointCount : Int = 4
+              hardwareBreakpointCount : Int = 4,
+              // Forward results from execute, memory and write-back to the next instructions.
+              // Off, a dependent instruction waits for the write-back instead: smaller, slower.
+              hazardBypass : Boolean = true,
+              // Trap misaligned accesses and branches, bus faults and illegal instructions. Off,
+              // they are not detected (the compiler emits none); smaller.
+              catchExceptions : Boolean = true
              ) =  SpinexConfig(
     onChipRamSize         = 0x00010000,
     onChipRamHexFile      = null,
@@ -193,7 +199,7 @@ object SpinexConfig{
           resetVector = resetVector,
           cmdForkOnSecondStage = false,
           cmdForkPersistence = false,
-          catchAccessFault = true,
+          catchAccessFault = catchExceptions,
           prediction = STATIC,
           compressedGen = false,
         )
@@ -203,8 +209,8 @@ object SpinexConfig{
           config = cfg,
         )
       ).getOrElse(new DBusSimplePlugin(
-        catchAddressMisaligned = true,
-        catchAccessFault = true,
+        catchAddressMisaligned = catchExceptions,
+        catchAccessFault = catchExceptions,
         earlyInjection = false,
         bigEndian = bigEndian
       )),
@@ -223,7 +229,7 @@ object SpinexConfig{
         divUnrollFactor = x.divUnrollFactor
       )).orNull,
       new DecoderSimplePlugin(
-        catchIllegalInstruction = true
+        catchIllegalInstruction = catchExceptions
       ),
       new RegFilePlugin(
         regFileReadyKind = plugin.SYNC,
@@ -240,17 +246,17 @@ object SpinexConfig{
       ),
       if(withFullBarrel) new FullBarrelShifterPlugin else new LightShifterPlugin,
       new HazardSimplePlugin(
-        bypassExecute = true,
-        bypassMemory = true,
-        bypassWriteBack = true,
-        bypassWriteBackBuffer = true,
+        bypassExecute = hazardBypass,
+        bypassMemory = hazardBypass,
+        bypassWriteBack = hazardBypass,
+        bypassWriteBackBuffer = hazardBypass,
         pessimisticUseSrc = false,
         pessimisticWriteRegFile = false,
         pessimisticAddressMatch = false
       ),
       new BranchPlugin(
         earlyBranch = false,
-        catchAddressMisaligned = true
+        catchAddressMisaligned = catchExceptions
       ),
       new StaticMemoryTranslatorPlugin(ioRange = _.msb),
       new ExternalInterruptArrayPlugin(

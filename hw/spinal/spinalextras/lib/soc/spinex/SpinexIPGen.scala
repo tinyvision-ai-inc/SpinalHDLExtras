@@ -94,6 +94,10 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
                                busErrorLocalDepth: Int = 4,
                                @JsonPropertyDescription("Sdtrig execute-match slots for OpenOCD hbreak (CsrPlugin.debugTriggers). Power of two; 0 disables. Needed for XIP flash where ebreak cannot be planted.")
                                hardwareBreakpointCount: Int = 4,
+                               @JsonPropertyDescription("Forward results between pipeline stages (VexRiscv HazardSimplePlugin bypasses). false: a dependent instruction waits for write-back; smaller and slower.")
+                               hazardBypass: Boolean = true,
+                               @JsonPropertyDescription("Trap misaligned accesses and branches, bus faults and illegal instructions. false: not detected (the compiler emits none); smaller.")
+                               catchExceptions: Boolean = true,
                                externalInterrupts: Int = 8,
                                performanceOptions: SpinexPerformanceOptions = SpinexPerformanceOptions(),
                                peripherals: Seq[SlavePeripheral] = Seq(),
@@ -150,7 +154,9 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
       )),
       withFullBarrel = performanceOptions.withFullBarrel,
       hwFpu = performanceOptions.hwFpu.map(_()),
-      hardwareBreakpointCount = hardwareBreakpointCount
+      hardwareBreakpointCount = hardwareBreakpointCount,
+      hazardBypass = hazardBypass,
+      catchExceptions = catchExceptions
     ).copy(
       onChipRamSize = onChipRamSize,
       pipelineDBus = pipelineDBus,
