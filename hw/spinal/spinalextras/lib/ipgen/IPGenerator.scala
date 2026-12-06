@@ -293,7 +293,9 @@ abstract class IPGenerator_[CFG : ClassTag] extends IPGenerator {
           |read_verilog $verilog
           |hierarchy -top $top
           |tribuf
-          |proc
+          |# -norom: a case of constants stays logic. As a ROM array, synthesis may put it in an
+          |# initialised EBR, whose words can come up disturbed on some boots (LIFCL-33U).
+          |proc -norom
           |# Keep CDC anchors visible to SDC globs across opt.
           |setattr -set keep_hierarchy 1 */c:cdc_*
           |setattr -set keep 1 */c:cdc_*
