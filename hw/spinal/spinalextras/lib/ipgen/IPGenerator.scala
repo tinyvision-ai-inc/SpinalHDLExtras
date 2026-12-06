@@ -234,6 +234,9 @@ abstract class IPGenerator_[CFG : ClassTag] extends IPGenerator {
 
     val report = config.generateVerilog(
       {
+        // On an elaboration error Spinal re-runs this block (with scala traces): start afresh,
+        // or every port lands twice in the _top wrapper.
+        top_signals.clear()
         val top = dut().noIoPrefix()
         if (options.instance_name.nonEmpty)
           top.setDefinitionName(options.sanitized_instance_name)
