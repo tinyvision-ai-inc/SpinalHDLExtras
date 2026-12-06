@@ -64,6 +64,12 @@ object TimeBase {
     }
     Cat(parts).asUInt // Cat: first argument in the low bits
   }
+  /** Keep Synplify from retiming every register of `c` (see the class comment). */
+  def noRetiming(c: Component): Unit = c.dslBody.walkDeclarations {
+    case b: BaseType if b.isReg => b.addAttribute("syn_allow_retiming", 0)
+    case _ =>
+  }
+
   def chunks(width: Int, chunk: Int = 16): Int = (width + chunk - 1) / chunk
 }
 
@@ -100,11 +106,15 @@ object TimeBase {
   * compare on the low word, as a difference, so a step past the armed time still toggles.
   *
   * With `stamps` > 0, time stamp channels (packet time stamps for PTP): each event pulse on
-  * `stamp(i)` latches the clock's low word and the event's tag, and counts the event.
-  *  +0x28 + 8 i time_stamp{i}: microseconds, low word, at the last event (the high word is the
+  * `stamp(i)` latches the clock's low word, and nothing more (the rest is firmware's).
+  *  +0x28 + 4 i time_stamp{i}: microseconds, low word, at the last event (the high word is the
   *        current one, or one less if the low word has since wrapped)
-  *  +0x2c + 8 i time_stamp{i}_info: [7:0] the event's tag, [15:8] events so far (wraps)
-  * Firmware reads info, the time, then info again: the same count means the pair belongs together.
+  * The word only changes on an event, and the clock moves on between two, so firmware sees an
+  * event as the word changing.
+  *
+  * Synplify retiming is kept off the registers here (GlobalBus keeps it off the bus's read data):
+  * it moved them back through the 64-bit adders and the read mux, ~600 registers for nothing (the
+  * clock only changes once a microsecond and the reads are not timing critical).
   */
 class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: Int = 0) extends Component {
   import TimeBase._
@@ -117,8 +127,8 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: 
     val ppsArmed = withPps generate out(Bool())
     val ppsLevel = withPps generate out(Bool())
     val pps = withPps generate out(Bool())
-    /** Events to stamp: a one-cycle valid, with a tag (e.g. the endpoint) that is kept with it. */
-    val stamp = Vec(slave(Flow(Bits(8 bits))), stamps)
+    /** Events to stamp: a one-cycle pulse each. */
+    val stamp = Vec(in(Bool()), stamps)
   }
   val N = (sysHz / 1000000).toInt
   require(sysHz % 1000000 == 0, "the time base divides its clock to 1 MHz")
@@ -175,14 +185,9 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: 
   }
 
   // A load, no arithmetic: the low word as it is on the event's cycle.
-  val stampRegs = io.stamp.map { e =>
-    new Area {
-      val at = RegNextWhen(us(31 downto 0), e.valid) init (0)
-      val tag = RegNextWhen(e.payload, e.valid) init (0)
-      val count = Reg(UInt(8 bits)) init (0)
-      when(e.valid) { count := count + 1 }
-    }
-  }
+  val stampAt = io.stamp.map(e => RegNextWhen(us(31 downto 0), e) init (0))
+
+  noRetiming(this)
 
   io.now.us := us
   if (with90k) io.now.t90 := t90.count
@@ -194,6 +199,7 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: 
     val loReg = reg(0x00, "time_lo")
     loReg.field(UInt(32 bits), AccessType.RO, 0, doc = "microseconds, low word; the read latches time_hi and time_90k")(SymbolName("lo")) := io.now.us(31 downto 0)
     val hiSnap = RegNextWhen(io.now.us(63 downto 32), loReg.hitDoRead) init (0)
+    hiSnap.addAttribute("syn_allow_retiming", 0)
     reg(0x04, "time_hi").field(UInt(32 bits), AccessType.RO, 0, doc = "microseconds, high word (latched)")(SymbolName("hi")) := hiSnap
     val stepLoReg = reg(0x08, "time_step_lo")
     val stepLo = stepLoReg.field(UInt(32 bits), AccessType.WO, 0, doc = "step, low word: the write makes a microsecond add the step instead of 1")(SymbolName("step_lo"))
@@ -206,6 +212,7 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: 
     io.ctrl.step := stepHi @@ stepLo
     if (with90k) {
       val snap90 = RegNextWhen(io.now.t90, loReg.hitDoRead) init (0)
+      snap90.addAttribute("syn_allow_retiming", 0)
       reg(0x18, "time_90k").field(UInt(32 bits), AccessType.RO, 0, doc = "90 kHz clock (latched)")(SymbolName("t90")) := snap90
     }
     val info = reg(0x1c, "time_info")
@@ -224,12 +231,9 @@ class TimeBase(sysHz: Long, with90k: Boolean, withPps: Boolean = false, stamps: 
       st.field(Bool(), AccessType.RO, 0, doc = "armed")(SymbolName("armed")) := io.ppsArmed
       st.field(Bool(), AccessType.RO, 0, doc = "the output, before the lock gate")(SymbolName("level")) := io.ppsLevel
     }
-    for ((r, i) <- stampRegs.zipWithIndex) {
-      reg(0x28 + 8 * i, s"time_stamp$i").field(UInt(32 bits), AccessType.RO, 0,
-        doc = "microseconds, low word, at the last event")(SymbolName("at")) := r.at
-      val inf = reg(0x2c + 8 * i, s"time_stamp${i}_info")
-      inf.field(Bits(8 bits), AccessType.RO, 0, doc = "the event's tag")(SymbolName("tag")) := r.tag
-      inf.field(UInt(8 bits), AccessType.RO, 0, doc = "events so far (wraps)")(SymbolName("count")) := r.count
+    for ((at, i) <- stampAt.zipWithIndex) {
+      reg(0x28 + 4 * i, s"time_stamp$i").field(UInt(32 bits), AccessType.RO, 0,
+        doc = "microseconds, low word, at the last event")(SymbolName("at")) := at
     }
   }
 }

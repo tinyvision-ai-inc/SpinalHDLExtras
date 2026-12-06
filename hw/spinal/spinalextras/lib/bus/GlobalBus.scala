@@ -244,6 +244,15 @@ case class WishboneGlobalBus(config : WishboneConfig) extends GlobalBus[Wishbone
 
   override def bus_interface(port : Wishbone, mapping: SizeMapping) : WishboneBusInterface = {
     val bi = WishboneBusInterface(port, mapping)
+    // Synplify retimed the read data back through the register mux (hundreds of registers per
+    // slave); a register read is never timing critical enough to want that. The reset value is
+    // the idle one (it reads as nothing until ACK): with two, yosys splits the flop by reset
+    // pattern into new registers, and the attribute is lost.
+    if (bi.reg_rdata.isReg) {
+      bi.reg_rdata.removeInitAssignments()
+      bi.reg_rdata.init(B(0xA5A5A5A5L, bi.busDataWidth bits))
+      bi.reg_rdata.addAttribute("syn_allow_retiming", 0)
+    }
     bi.setReservedAddressErrorState(true)
     bi.setReservedAddressReadValue(0xA5A5A5A5L)
     if (BusError.loggingEnabled) {
