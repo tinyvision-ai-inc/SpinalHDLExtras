@@ -686,7 +686,12 @@ class PLL(val cfg: PLLConfig) extends BlackBox with spinalextras.lib.clocking.PL
 
     bus match {
       case bus : WishboneGlobalBus => {
-        bus.add_slave("lattice_pll", mapping, "cpu") >> lmmi.toWishbone()
+        // One LMMI register per 32-bit word, as the Soft-DPHY's LMMI window (CameraCsi): the
+        // CPU's word accesses carry no byte offset, so offset = byte address would reach only
+        // every fourth register (not lmmi_rotate at 0x01 nor lmmi_ssc_n_code at 0x15).
+        val base = mapping.lowerBound
+        bus.add_slave("lattice_pll", mapping, "cpu") >> lmmi.toWishbone(bus.config,
+          addressMap = (x: UInt) => ((x - U(base, x.getWidth bits)) >> 2))
       }
     }
 

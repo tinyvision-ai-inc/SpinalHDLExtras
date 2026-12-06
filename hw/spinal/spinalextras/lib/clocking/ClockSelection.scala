@@ -34,13 +34,20 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
     clockDomain = external_clock_domain
   )
 
+  /** The PLL output of each of outputClocksWithoutRef, and the clock (an index into it) on each
+    * output, in output order (CLKOP first): see ClockSelection.pins. */
+  val (pinOf, pinned) = ClockSelection.place(outputClocksWithoutRef)
+
   var pll = new ClockingArea(clockDomain = external_clock_domain) {
-    val pll = PLLs(ClockSpecification.fromClock(external_clock_domain), outputClocksWithoutRef)
+    val pll = PLLs(ClockSpecification.fromClock(external_clock_domain), pinned.map(outputClocksWithoutRef(_)))
     assert(pll != null, "Must be able to generate a pll")
   }.pll
   io.pll_lock := pll.lock
 
-  val dcs_out = bootstrap generate DCS(osc.hf_clk().get, pll.ClockDomains.head, pll.lock)
+  /** The PLL's clock domains in outputClocksWithoutRef's order. */
+  val pllClockDomains = outputClocksWithoutRef.indices.map(i => pll.ClockDomains(pinOf(i)))
+
+  val dcs_out = bootstrap generate DCS(osc.hf_clk().get, pllClockDomains.head, pll.lock)
 
   val pll_count = Counter(128)
   when(io.pll_lock) {
@@ -56,7 +63,7 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
     reset = pll_reset
   )
 
-  var clockDomains = pll.ClockDomains
+  var clockDomains : Seq[ClockDomain] = pllClockDomains
   if(refClockIsOutput) {
     clockDomains = clockDomains.patch(outputClocksRefIdx, Seq(currentClockDomainWithPLLReset), 0)
   }
@@ -110,6 +117,48 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
 }
 
 object ClockSelection {
+  val pinNames = Seq("CLKOP", "CLKOS", "CLKOS2", "CLKOS3", "CLKOS4", "CLKOS5")
+
+  /** The PLL output to put a clock on, by frequency: pin name ("CLKOP" .. "CLKOS5") -> frequency.
+    * Read when a ClockSelection is built: set it before the SoC is elaborated (the SoC yml's
+    * pllOutputs). Clocks not named take the free outputs in the order asked for; an output left
+    * free below a named one gets a copy of the first clock (unused). Without pins every change of
+    * a frequency could move the clocks between outputs, and the constraints name the outputs.
+    * CLKOP is the PLL's feedback (SEL_FBK DIVA): its phase can't be rotated, so a clock to steer
+    * with phase rotation goes elsewhere. */
+  var pins : Seq[(String, HertzNumber)] = Seq()
+
+  /** (the output of each clock, the clock on each output): see pins. */
+  def place(clocks : Seq[ClockSpecification]) : (Seq[Int], Seq[Int]) = {
+    def same(a : HertzNumber, b : HertzNumber) = (a.toDouble - b.toDouble).abs < 1
+    val pinOf = Array.fill(clocks.size)(-1)
+    for ((name, freq) <- pins) {
+      val pin = pinNames.indexOf(name)
+      assert(pin >= 0, s"PLL pin $name: one of ${pinNames.mkString(", ")}")
+      val idx = clocks.indexWhere(c => same(c.freq, freq))
+      assert(idx >= 0, s"PLL pin $name: no PLL clock of ${freq.decomposeString} (asked for: " +
+        s"${clocks.map(_.freq.decomposeString).mkString(", ")}; one equal to the reference passes through)")
+      assert(pinOf(idx) < 0, s"PLL pin $name: ${freq.decomposeString} already on ${pinNames(pinOf(idx))}")
+      assert(!pinOf.contains(pin), s"PLL pin $name named twice")
+      pinOf(idx) = pin
+    }
+    val pinCount = (pinOf :+ (clocks.size - 1)).max + 1
+    assert(pinCount <= pinNames.size, s"PLL has ${pinNames.size} outputs, needs $pinCount")
+    val free = (0 until pinCount).filterNot(pinOf.contains).iterator
+    for (i <- clocks.indices if pinOf(i) < 0) {
+      pinOf(i) = free.next()
+    }
+    // Outputs still free (below a named one) run a copy of the first clock.
+    val onPin = (0 until pinCount).map(p => {
+      val i = pinOf.indexOf(p)
+      if (i >= 0) i else 0
+    })
+    println("PLL outputs: " + onPin.zipWithIndex.map { case (i, p) =>
+      f"${pinNames(p)} ${clocks(i).freq.toDouble / 1e6}%.6g MHz" + (if (pinOf(i) != p) " (unused)" else "")
+    }.mkString(", "))
+    (pinOf.toSeq, onPin)
+  }
+
   def apply(outputClocks: Seq[ClockSpecification], bootstrap : Boolean = false, requirePLL : Boolean = true, refClockPassthrough : Boolean = true
                                                         ) = {
     if(!requirePLL && ClockDomain.current.frequency.getValue == outputClocks.head.freq && outputClocks.size == 1) {

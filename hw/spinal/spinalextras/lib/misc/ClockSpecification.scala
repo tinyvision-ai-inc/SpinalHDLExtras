@@ -118,10 +118,16 @@ object ClockSpecification {
   def fromFrequency(f: ClockFrequency): ClockSpecification = {
     ClockSpecification(f.getValue, tolerance = math.max((f.getMax / f.getValue).toDouble - 1, 1 - (f.getMin / f.getValue).toDouble))
   }
+  /** One clock per (frequency, phase), with the tightest tolerance asked for, in the order first
+    * asked for. The order matters: a PLL gives the clocks its outputs in this order (CLKOP first)
+    * unless ClockSelection.pins places them. It used to be a HashMap's order, so changing any
+    * frequency could move every clock to another pin. */
   def removeRedundant(specs : Seq[ClockSpecification]): Seq[ClockSpecification] = {
-    val allTolerances = new mutable.HashMap[(HertzNumber, Double), mutable.ArrayBuffer[Double]]()
+    val allTolerances = new mutable.LinkedHashMap[(HertzNumber, Double), mutable.ArrayBuffer[Double]]()
     specs.map(_.normalize).foreach(x => allTolerances.getOrElseUpdate((x.freq, x.phaseOffset), new ArrayBuffer[Double]()).append(x.tolerance))
-    val minTolerances = allTolerances.mapValues(_.min)
-    minTolerances.filter(x => x._1._1.toInt != 0).map(x => ClockSpecification(x._1._1, x._1._2, x._2)).toSeq
+    // Explicitly in the map's order: mapValues/filter may build an unordered Map.
+    allTolerances.toSeq
+      .filter { case ((freq, _), _) => freq.toInt != 0 }
+      .map { case ((freq, phase), tolerances) => ClockSpecification(freq, phase, tolerances.min) }
   }
 }
