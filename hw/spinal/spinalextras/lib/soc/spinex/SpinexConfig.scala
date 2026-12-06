@@ -120,7 +120,9 @@ case class SpinexConfig(onChipRamSize      : BigInt,
 case class SpinexMulDivOptions(@JsonPropertyDescription("The unroll factor of the multiplication operation. Multiplication will take ~ 32 / unroll_factor cycles. Higher values impose greater timing restrictions. If set to none, a DSP resource is used instead which takes ~1 cycle and fewer gates.")
                                mulUnrollFactor : Option[BigInt] = Some(1),
                                @JsonPropertyDescription("The unroll factor of the division operation. Division will take ~ 32 / unroll_factor cycles. Higher values here impose greater timing restrictions.")
-                               divUnrollFactor : Int = 1
+                               divUnrollFactor : Int = 1,
+                               @JsonPropertyDescription("Hardware division (M's div/rem). Off, the CPU has multiplication only (Zmmul): the firmware must be built without M's division.")
+                               withDiv : Boolean = true
                               ) {
 
 }
@@ -222,9 +224,9 @@ object SpinexConfig{
         inputBuffer = true,
         outputBuffer = false
       )).orNull,
-      mulDivOptions.map(x => new MulDivIterativePlugin(
+      mulDivOptions.filter(x => x.withDiv || x.mulUnrollFactor.getOrElse(0) != 0).map(x => new MulDivIterativePlugin(
         genMul = x.mulUnrollFactor.getOrElse(0) != 0,
-        genDiv = true,
+        genDiv = x.withDiv,
         mulUnrollFactor = x.mulUnrollFactor.map(_.toInt).getOrElse(1),
         divUnrollFactor = x.divUnrollFactor
       )).orNull,
