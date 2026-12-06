@@ -13,6 +13,24 @@ import scala.collection.mutable
 import scala.collection.mutable.ArrayBuffer
 
 
+object HertzDeserializer {
+  /** "135 MHz" */
+  def parse(s : String) : HertzNumber = {
+    val t = s.trim.split("\\s+")
+    HertzNumber(t(0).toDouble * suffixes(t(1).toLowerCase))
+  }
+
+  val suffixes : Map[String, Double] = Map(
+    "ehz" -> 1e18,
+    "phz" -> 1e15,
+    "thz" -> 1e12,
+    "ghz" -> 1e9,
+    "mhz" -> 1e6,
+    "khz" -> 1e3,
+    "hz" -> 1,
+  )
+}
+
 case class HertzDeserializer() extends StdDeserializer[HertzNumber](classOf[HertzNumber]) {
   override def deserialize(p: JsonParser, ctxt: DeserializationContext) : HertzNumber = {
     val suffixes : Map[String, Double] = Map(

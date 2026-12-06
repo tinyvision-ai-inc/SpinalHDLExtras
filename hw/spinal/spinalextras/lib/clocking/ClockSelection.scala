@@ -7,7 +7,11 @@ import spinal.lib.bus.misc.AddressMapping
 import spinalextras.lib.Config
 import spinalextras.lib.blackbox.lattice.lifcl.{DCS, OSCD, OSCDConfig}
 import spinalextras.lib.bus.GlobalBus
-import spinalextras.lib.misc.ClockSpecification
+import _root_.com.fasterxml.jackson.core.JsonParser
+import _root_.com.fasterxml.jackson.databind.{DeserializationContext, JsonNode}
+import _root_.com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import _root_.com.fasterxml.jackson.databind.deser.std.StdDeserializer
+import spinalextras.lib.misc.{ClockSpecification, HertzDeserializer}
 import spinalextras.lib.soc.DiagramNet
 
 import scala.language.postfixOps
@@ -16,7 +20,7 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
   val inputClockFrequency = ClockDomain.current.frequency.getValue
   // A clock at the reference's frequency is the reference itself (the pad), unless it is pinned to
   // a PLL output (ClockSelection.pins): then the PLL makes it, a cleaned (and steerable) copy.
-  val refIsPinned = ClockSelection.pins.exists { case (_, f) => (f.toDouble - inputClockFrequency.toDouble).abs < 1 }
+  val refIsPinned = ClockSelection.pins.exists { case (_, o) => (o.freq.toDouble - inputClockFrequency.toDouble).abs < 1 }
   val outputClocksRefIdx = if (refClockPassthrough && !refIsPinned) outputClocks.indexWhere(c => c.phaseOffset == 0 && c.freq == inputClockFrequency) else -1
   val refClockIsOutput = outputClocksRefIdx != -1
   val outputClocksWithoutRef = if (outputClocksRefIdx == -1) outputClocks else outputClocks.patch(outputClocksRefIdx, Nil, 1)
@@ -39,10 +43,10 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
 
   /** The PLL output of each of outputClocksWithoutRef, and the clock (an index into it) on each
     * output, in output order (CLKOP first): see ClockSelection.pins. */
-  val (pinOf, pinned) = ClockSelection.place(outputClocksWithoutRef)
+  val (pinOf, pinned, pllSpecs) = ClockSelection.place(outputClocksWithoutRef)
 
   var pll = new ClockingArea(clockDomain = external_clock_domain) {
-    val pll = PLLs(ClockSpecification.fromClock(external_clock_domain), pinned.map(outputClocksWithoutRef(_)))
+    val pll = PLLs(ClockSpecification.fromClock(external_clock_domain), pinned.map(pllSpecs(_)))
     assert(pll != null, "Must be able to generate a pll")
   }.pll
   io.pll_lock := pll.lock
@@ -119,6 +123,25 @@ class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean 
   }
 }
 
+/** One entry of ClockSelection.pins: a clock's frequency and, optionally, the tolerance the PLL may
+  * make it with (a fraction: 0.02 is 2%), in place of the one the design asked for. In yml either
+  * "135 MHz" or { freq: 135 MHz, tolerance: 0.02 }. */
+@JsonDeserialize(using = classOf[PllOutputDeserializer])
+case class PllOutput(freq : HertzNumber, tolerance : Option[Double] = None)
+
+class PllOutputDeserializer extends StdDeserializer[PllOutput](classOf[PllOutput]) {
+  override def deserialize(p : JsonParser, ctxt : DeserializationContext) : PllOutput = {
+    val node : JsonNode = p.readValueAsTree()
+    if (node.isTextual) {
+      PllOutput(HertzDeserializer.parse(node.asText()))
+    } else {
+      assert(node.has("freq"), s"PLL output $node: freq: <n> MHz [tolerance: <fraction>]")
+      PllOutput(HertzDeserializer.parse(node.get("freq").asText()),
+        if (node.has("tolerance")) Some(node.get("tolerance").asDouble()) else None)
+    }
+  }
+}
+
 object ClockSelection {
   val pinNames = Seq("CLKOP", "CLKOS", "CLKOS2", "CLKOS3", "CLKOS4", "CLKOS5")
 
@@ -131,13 +154,17 @@ object ClockSelection {
     * with phase rotation goes elsewhere. A clock at the reference's frequency, named here, is made
     * by the PLL (jitter cleaned, and steered with the others) instead of passed through from the
     * pad. */
-  var pins : Seq[(String, HertzNumber)] = Seq()
+  var pins : Seq[(String, PllOutput)] = Seq()
 
-  /** (the output of each clock, the clock on each output): see pins. */
-  def place(clocks : Seq[ClockSpecification]) : (Seq[Int], Seq[Int]) = {
+  /** (the output of each clock, the clock on each output, the clocks with the tolerances pins
+    * give): see pins. */
+  def place(asked : Seq[ClockSpecification]) : (Seq[Int], Seq[Int], Seq[ClockSpecification]) = {
     def same(a : HertzNumber, b : HertzNumber) = (a.toDouble - b.toDouble).abs < 1
+    val clocks = asked.map(c => pins.collectFirst {
+      case (_, PllOutput(f, Some(tol))) if same(c.freq, f) => c.copy(tolerance = tol)
+    }.getOrElse(c))
     val pinOf = Array.fill(clocks.size)(-1)
-    for ((name, freq) <- pins) {
+    for ((name, PllOutput(freq, _)) <- pins) {
       val pin = pinNames.indexOf(name)
       assert(pin >= 0, s"PLL pin $name: one of ${pinNames.mkString(", ")}")
       val idx = clocks.indexWhere(c => same(c.freq, freq))
@@ -159,9 +186,10 @@ object ClockSelection {
       if (i >= 0) i else 0
     })
     println("PLL outputs: " + onPin.zipWithIndex.map { case (i, p) =>
-      f"${pinNames(p)} ${clocks(i).freq.toDouble / 1e6}%.6g MHz" + (if (pinOf(i) != p) " (unused)" else "")
+      f"${pinNames(p)} ${clocks(i).freq.toDouble / 1e6}%.6g MHz +-${clocks(i).tolerance * 100}%.3g%%" +
+        (if (pinOf(i) != p) " (unused)" else "")
     }.mkString(", "))
-    (pinOf.toSeq, onPin)
+    (pinOf.toSeq, onPin, clocks)
   }
 
   def apply(outputClocks: Seq[ClockSpecification], bootstrap : Boolean = false, requirePLL : Boolean = true, refClockPassthrough : Boolean = true
