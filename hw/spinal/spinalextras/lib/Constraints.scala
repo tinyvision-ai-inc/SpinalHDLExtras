@@ -354,6 +354,27 @@ class Constraints {
 object Constraints {
   var constraints = new Constraints
 
+  /** mul/div for a generated clock: the simplest fraction within 1 ppb of r (continued fractions).
+    * A PLL output is a ratio of small dividers (1500 MHz / 11 over 60 MHz is 25/11); rounding both
+    * frequencies to whole Hz first, as before, gave 34090909/15000000. */
+  def ratio(r: Double, maxDen: Long = 1L << 20): (Long, Long) = {
+    var (h0, h1, k0, k1) = (0L, 1L, 1L, 0L)
+    var x = r
+    var done = false
+    while (!done) {
+      val a = math.floor(x).toLong
+      val (h2, k2) = (a * h1 + h0, a * k1 + k0)
+      if (k2 > maxDen) done = true
+      else {
+        h0 = h1; h1 = h2; k0 = k1; k1 = k2
+        val frac = x - a
+        done = math.abs(h1.toDouble / k1 - r) <= 1e-9 * r || frac < 1e-12
+        if (!done) x = 1 / frac
+      }
+    }
+    (h1, k1)
+  }
+
   var toplevel : Component = null
 
   /** Same net as top `jtag_tck`. write_file already create_clocks the pad. */
@@ -604,10 +625,8 @@ object Constraints {
 
   def create_generated_clock(dest: Data, source: Data, destFreq: HertzNumber, sourceFreq: HertzNumber): Unit = {
     check()
-    val fromHz = math.round(sourceFreq.toDouble)
-    val toHz = math.round(destFreq.toDouble)
-    val g = BigInt(fromHz).gcd(BigInt(toHz)).toLong
-    constraints.generated_clocks.append((dest, source, toHz / g, fromHz / g, destFreq))
+    val (mul, div) = Constraints.ratio(destFreq.toDouble / sourceFreq.toDouble)
+    constraints.generated_clocks.append((dest, source, mul, div, destFreq))
   }
   def set_max_skew(max_skew: TimeNumber, d: Data*) = {
     check()
