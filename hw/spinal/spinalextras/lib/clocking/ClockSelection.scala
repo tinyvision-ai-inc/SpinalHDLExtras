@@ -14,7 +14,10 @@ import scala.language.postfixOps
 
 class ClockSelection(outputClocks: Seq[ClockSpecification], bootstrap : Boolean = false, refClockPassthrough : Boolean = true) extends Component {
   val inputClockFrequency = ClockDomain.current.frequency.getValue
-  val outputClocksRefIdx = if (refClockPassthrough) outputClocks.indexWhere(c => c.phaseOffset == 0 && c.freq == inputClockFrequency) else -1
+  // A clock at the reference's frequency is the reference itself (the pad), unless it is pinned to
+  // a PLL output (ClockSelection.pins): then the PLL makes it, a cleaned (and steerable) copy.
+  val refIsPinned = ClockSelection.pins.exists { case (_, f) => (f.toDouble - inputClockFrequency.toDouble).abs < 1 }
+  val outputClocksRefIdx = if (refClockPassthrough && !refIsPinned) outputClocks.indexWhere(c => c.phaseOffset == 0 && c.freq == inputClockFrequency) else -1
   val refClockIsOutput = outputClocksRefIdx != -1
   val outputClocksWithoutRef = if (outputClocksRefIdx == -1) outputClocks else outputClocks.patch(outputClocksRefIdx, Nil, 1)
 
@@ -125,7 +128,9 @@ object ClockSelection {
     * free below a named one gets a copy of the first clock (unused). Without pins every change of
     * a frequency could move the clocks between outputs, and the constraints name the outputs.
     * CLKOP is the PLL's feedback (SEL_FBK DIVA): its phase can't be rotated, so a clock to steer
-    * with phase rotation goes elsewhere. */
+    * with phase rotation goes elsewhere. A clock at the reference's frequency, named here, is made
+    * by the PLL (jitter cleaned, and steered with the others) instead of passed through from the
+    * pad. */
   var pins : Seq[(String, HertzNumber)] = Seq()
 
   /** (the output of each clock, the clock on each output): see pins. */
@@ -137,7 +142,7 @@ object ClockSelection {
       assert(pin >= 0, s"PLL pin $name: one of ${pinNames.mkString(", ")}")
       val idx = clocks.indexWhere(c => same(c.freq, freq))
       assert(idx >= 0, s"PLL pin $name: no PLL clock of ${freq.decomposeString} (asked for: " +
-        s"${clocks.map(_.freq.decomposeString).mkString(", ")}; one equal to the reference passes through)")
+        s"${clocks.map(_.freq.decomposeString).mkString(", ")})")
       assert(pinOf(idx) < 0, s"PLL pin $name: ${freq.decomposeString} already on ${pinNames(pinOf(idx))}")
       assert(!pinOf.contains(pin), s"PLL pin $name named twice")
       pinOf(idx) = pin
