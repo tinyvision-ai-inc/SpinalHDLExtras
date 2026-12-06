@@ -98,6 +98,8 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
                                hazardBypass: Boolean = true,
                                @JsonPropertyDescription("Trap misaligned accesses and branches, bus faults and illegal instructions. false: not detected (the compiler emits none); smaller.")
                                catchExceptions: Boolean = true,
+                               @JsonPropertyDescription("A register stage in the RAM's instruction port: the LRAM chip select then comes from a flop, not the iBus decoder (timing); one cycle more per instruction fetch from RAM.")
+                               ramIBusStage: Boolean = false,
                                externalInterrupts: Int = 8,
                                performanceOptions: SpinexPerformanceOptions = SpinexPerformanceOptions(),
                                peripherals: Seq[SlavePeripheral] = Seq(),
@@ -156,7 +158,8 @@ case class SpinexSpecification(@JsonPropertyDescription("The target CPU clock. T
       hwFpu = performanceOptions.hwFpu.map(_()),
       hardwareBreakpointCount = hardwareBreakpointCount,
       hazardBypass = hazardBypass,
-      catchExceptions = catchExceptions
+      catchExceptions = catchExceptions,
+      ramIBusStage = ramIBusStage
     ).copy(
       onChipRamSize = onChipRamSize,
       pipelineDBus = pipelineDBus,

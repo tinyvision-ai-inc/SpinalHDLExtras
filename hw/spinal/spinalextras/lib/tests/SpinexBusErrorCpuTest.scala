@@ -6,7 +6,7 @@ import spinal.core.sim._
 import spinal.lib.bus.misc.SizeMapping
 import spinalextras.lib.Config
 import spinalextras.lib.soc.spinex.plugins.BusErrorTestPlugin
-import spinalextras.lib.soc.spinex.{Spinex, SpinexConfig}
+import spinalextras.lib.soc.spinex.{Spinex, SpinexConfig, SystemRam}
 
 import java.io.File
 import scala.language.postfixOps
@@ -16,7 +16,7 @@ import scala.language.postfixOps
  * Firmware: `sw/samples/bus_error/bus_error.bin` writes tohost @ 0x41000000:
  *   1 = all of UNIMPL-load, TIMEOUT, SLVERR, UNIMPL-store trapped with expected mcause.
  */
-class SpinexBusErrorCpuDut(romBin: String) extends Component {
+class SpinexBusErrorCpuDut(romBin: String, ramIBusStage: Boolean = false) extends Component {
   val busErrTest = new BusErrorTestPlugin(hangTimeout = 1 us)
   val cfg = SpinexConfig.default(
     withJtag = false,
@@ -26,8 +26,13 @@ class SpinexBusErrorCpuDut(romBin: String) extends Component {
     ram_mapping = SizeMapping(0x40000000L, 0x0004000 Bytes),
     rom_mapping = SizeMapping(0x20200000L, 0x00010000)
   ).appendPlugins(busErrTest)
+  // With the stage, the firmware's fetches from the ROM (a SystemRam) go through it.
+  val stagedCfg = if (!ramIBusStage) cfg else cfg.copy(plugins = cfg.plugins.map {
+    case r: SystemRam => r.copy(iBusCmdStage = true)
+    case p => p
+  })
 
-  val som = Spinex(cfg)
+  val som = Spinex(stagedCfg)
   som.init_rom(romBin)
   busErrTest.host.simPublic()
   busErrTest.tohostWrCount.simPublic()
@@ -45,9 +50,9 @@ class SpinexBusErrorCpuTest extends AnyFunSuite {
     else here.getAbsolutePath
   }
 
-  test("UNIMPL / TIMEOUT / SLVERR loads and UNIMPL store trap to mcause 5/7") {
+  for (staged <- Seq(false, true)) test(s"UNIMPL / TIMEOUT / SLVERR loads and UNIMPL store trap to mcause 5/7${if (staged) " (RAM iBus stage)" else ""}") {
     assert(new File(romBin).exists(), s"missing firmware $romBin — build sw/samples/bus_error")
-    Config.sim.doSim(new SpinexBusErrorCpuDut(romBin).setDefinitionName("SpinexBusErrorCpu")) { dut =>
+    Config.sim.doSim(new SpinexBusErrorCpuDut(romBin, staged).setDefinitionName(if (staged) "SpinexBusErrorCpuStaged" else "SpinexBusErrorCpu")) { dut =>
       SimTimeout(500 us)
       dut.clockDomain.forkStimulus(100 MHz)
       dut.clockDomain.waitSampling(1200)

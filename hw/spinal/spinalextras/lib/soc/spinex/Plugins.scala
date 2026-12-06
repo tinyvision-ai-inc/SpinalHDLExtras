@@ -1,7 +1,9 @@
 package spinalextras.lib.soc.spinex
 
 import spinal.core._
+import spinal.lib._
 import spinal.lib.bus.misc.SizeMapping
+import spinal.lib.bus.simple.PipelinedMemoryBus
 import spinalextras.lib.bus.PipelinedMemoryBusExt
 import spinalextras.lib.memory.{HardwareMemory, Memories, MemoryRequirement}
 import spinalextras.lib.misc.RandomNumberGeneratorApb3
@@ -31,7 +33,11 @@ object ExternalInterrupts {
   }
 }
 
-case class SystemRam(var name : String = "/soc/sram0", mapping : SizeMapping = SizeMapping(0x40000000l, 0x00010000 Bytes)) extends SpinexRegisterFilePlugin(name, mapping) {
+/* iBusCmdStage: a register stage in the instruction port's cmd. The LRAM's chip select has a ~6.6 ns
+ * setup, so the iBus decoder's hit and wait logic in front of it can miss a 75 MHz cycle; the stage
+ * drives it from a flop instead, for one cycle more on each instruction fetch from this RAM. */
+case class SystemRam(var name : String = "/soc/sram0", mapping : SizeMapping = SizeMapping(0x40000000l, 0x00010000 Bytes),
+                     iBusCmdStage : Boolean = false) extends SpinexRegisterFilePlugin(name, mapping) {
   var mem : HardwareMemory[Bits] = null
   override def apply(som: Spinex): Unit = {
     mem = Memories(MemoryRequirement(Bits(32 bits), mapping.size / 4,
@@ -40,7 +46,14 @@ case class SystemRam(var name : String = "/soc/sram0", mapping : SizeMapping = S
 
     val mem_pmbs = mem.pmbs()
     som.add_slave(mem_pmbs(1).resizeAddress(32), "ram", mapping, direct = true, "dBus")
-    som.add_slave(mem_pmbs(0).resizeAddress(32), "ram", mapping, direct = true, "iBus")
+    val iPort = mem_pmbs(0).resizeAddress(32)
+    val iBus = if (iBusCmdStage) {
+      val staged = PipelinedMemoryBus(iPort.config).setName("ram_iBusStaged")
+      staged.cmd.m2sPipe() >> iPort.cmd
+      staged.rsp << iPort.rsp
+      staged
+    } else iPort
+    som.add_slave(iBus, "ram", mapping, direct = true, "iBus")
   }
 
   def init_rom(filename : String): Unit = {

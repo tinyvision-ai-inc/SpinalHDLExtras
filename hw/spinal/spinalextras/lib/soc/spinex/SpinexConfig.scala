@@ -178,7 +178,9 @@ object SpinexConfig{
               hazardBypass : Boolean = true,
               // Trap misaligned accesses and branches, bus faults and illegal instructions. Off,
               // they are not detected (the compiler emits none); smaller.
-              catchExceptions : Boolean = true
+              catchExceptions : Boolean = true,
+              // A register stage in the RAM's instruction port (SystemRam.iBusCmdStage).
+              ramIBusStage : Boolean = false
              ) =  SpinexConfig(
     onChipRamSize         = 0x00010000,
     onChipRamHexFile      = null,
@@ -290,7 +292,7 @@ object SpinexConfig{
       rxFifoDepth = 16
     ),
     externalInterrupts = 8,
-    plugins = plugins(withJtag = withJtag, xipConfig, flashClockDomain, withUart = withUart, withI2C = withI2C, ram_mapping = ram_mapping, rom_mapping = rom_mapping, ram_name = ram_name, withBusErrorLogger = withBusErrorLogger, busErrorLogDepth = busErrorLogDepth, busErrorLocalDepth = busErrorLocalDepth)
+    plugins = plugins(withJtag = withJtag, xipConfig, flashClockDomain, withUart = withUart, withI2C = withI2C, ram_mapping = ram_mapping, rom_mapping = rom_mapping, ram_name = ram_name, withBusErrorLogger = withBusErrorLogger, busErrorLogDepth = busErrorLogDepth, busErrorLocalDepth = busErrorLocalDepth, ramIBusStage = ramIBusStage)
   )
 
   def fast = {
@@ -319,6 +321,7 @@ object SpinexConfig{
               withBusErrorLogger : Boolean = true,
               busErrorLogDepth : Int = 32,
               busErrorLocalDepth : Int = 4,
+              ramIBusStage : Boolean = false,
              ) = {
     val plugins : ArrayBuffer[SpinexPlugin] = mutable.ArrayBuffer(
       BusErrorPlugin(depth = if (withBusErrorLogger) busErrorLogDepth else 0,
@@ -329,7 +332,7 @@ object SpinexConfig{
       if (withUart) UartCtrlPlugin() else null,
 
       if (withI2C) OpenCoresI2CPlugin() else null,
-      SystemRam(if (ram_name.isEmpty) "/soc/sram0" else ram_name, mapping = ram_mapping),
+      SystemRam(if (ram_name.isEmpty) "/soc/sram0" else ram_name, mapping = ram_mapping, iBusCmdStage = ramIBusStage),
       PrintAPBMapping()
     )
 
