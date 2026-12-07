@@ -137,8 +137,14 @@ class Constraints {
     } else if (isSoftDphyByteClock(leaf)) {
       // Two CSI pipes share leaf clk_byte_hs_o; */clk_byte_hs_o matches both
       // and duplicate create_clock on the same pins segfaults CPE.
+      // The instance path keeps each pipe's clock apart. One level down the
+      // pin's net is named <instance>_<pin> in the parent; deeper (the
+      // camera boards' MIPIToPixel/mipi_to_bytes) no net has that name, so
+      // take the pin by its full path.
       val parts = data.getRtlPath().split('/')
-      if (parts.length >= 2) {
+      if (parts.length >= 3) {
+        s"[get_pins -hierarchical {*${data.getRtlPath()}}]"
+      } else if (parts.length == 2) {
         s"[get_nets -hierarchical {*${parts.head}_${parts.last}}]"
       } else {
         s"[get_pins -hierarchical {*/${leaf}}]"
