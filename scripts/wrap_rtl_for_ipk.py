@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Insert Lattice IP packaging attributes for ippackc."""
+"""Prepare generated RTL for ippackc: `define SYNTHESIS and `pragma protect around the body.
+
+The Lattice IP licence attribute is not added here: the cores carry it from Spinal
+(TinyClunx: LSC_IP_SC_HT_tvai_usb_cnx, TinyEncoder: LSC_IP_SC_HT_tvai_h264_enc). This script
+only refuses RTL that has none, so an unlicensed package cannot be made by mistake.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-LSC_ATTR = "(* LSC_IP_SC_HT_tvai_usb_cnx *)"
+LSC_ATTR_RE = re.compile(r"\(\*[^*]*\bLSC_IP_SC_HT_\w+")
 
 
 def find_module_start(text: str, top: str) -> int:
@@ -72,8 +77,11 @@ def wrap_rtl(text: str, top: str, *, encrypt: bool = True) -> str:
     module_start = find_module_start(text, top)
     module_end = find_module_end(text, top)
 
-    text = text[:module_start] + f"`define SYNTHESIS\n{LSC_ATTR}\n" + text[module_start:]
-    module_end += len("`define SYNTHESIS\n") + len(LSC_ATTR) + 1
+    if not LSC_ATTR_RE.search(text):
+        raise ValueError("no LSC_IP_SC_HT_* licence attribute in the RTL: regenerate it from Spinal")
+
+    text = text[:module_start] + "`define SYNTHESIS\n" + text[module_start:]
+    module_end += len("`define SYNTHESIS\n")
 
     if encrypt:
         protect_insert = "\n`pragma protect begin\n"
